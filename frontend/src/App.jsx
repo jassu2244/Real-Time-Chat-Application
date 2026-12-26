@@ -7,7 +7,12 @@ import "./styles/chat.css";
 
 export default function App() {
   const { user, loading } = useAuth();
-  if (loading) return <main className="auth-wrapper" role="status">Connecting to Pulse…</main>;
+  if (loading)
+    return (
+      <main className="auth-wrapper" role="status">
+        Connecting to Pulse…
+      </main>
+    );
   return (
     <Routes>
       <Route path="/" element={user ? <Chat /> : <Navigate to="/login" replace />} />
