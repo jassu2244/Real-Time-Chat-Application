@@ -1,126 +1,81 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import dayjs from 'dayjs'
-import { CheckCheck, Play, Pause } from 'lucide-react'
 
-// Voice Note Player component matching the reference image
-const VoiceMessagePlayer = ({ duration = '0:29' }) => {
-  const [isPlaying, setIsPlaying] = useState(false)
+export default function MessageList({ rows, current, status, before, load }) {
+  const [query, setQuery] = useState('')
+  const log = useRef(null)
+  const [away, setAway] = useState(false)
+  const previousQuery = useRef('')
+  const pinned = useRef(true)
+  const previousHeight = useRef(null)
+  const visible = rows.filter(row => row.content?.toLowerCase().includes(query.trim().toLowerCase()))
 
-  return (
-    <div className="voice-note-card">
-      <button 
-        type="button" 
-        className="play-pause-btn" 
-        onClick={() => setIsPlaying(!isPlaying)}
-        title={isPlaying ? 'Pause' : 'Play audio'}
-      >
-        {isPlaying ? <Pause size={14} fill="#ffffff" /> : <Play size={14} fill="#ffffff" />}
-      </button>
-
-      <div className="waveform-bars-wrapper">
-        {[8, 14, 20, 10, 18, 24, 16, 12, 22, 18, 14, 20, 8, 16, 22, 12].map((height, i) => (
-          <div
-            key={i}
-            className={`waveform-bar ${isPlaying ? 'playing' : ''}`}
-            style={{ 
-              height: `${height}px`,
-              animationDelay: `${(i % 5) * 0.15}s` 
-            }}
-          />
-        ))}
-      </div>
-
-      <span className="voice-duration">{duration}</span>
-    </div>
-  )
-}
-
-export default function MessageList({ items, currentUser }) {
-  const bottomRef = useRef(null)
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [items])
-
-  const formatTime = (timestamp) => {
-    if (!timestamp) return dayjs().format('HH:mm')
-    return dayjs(timestamp).format('HH:mm')
-  }
-
-  const getInitials = (name) => {
-    if (!name) return '?'
-    const parts = name.trim().split(' ')
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase()
+  useLayoutEffect(() => {
+    const el = log.current
+    const filtering = previousQuery.current !== query
+    previousQuery.current = query
+    if (filtering) {
+      el.scrollTop = query ? 0 : el.scrollHeight
+      pinned.current = !query
+      setAway(false)
+    } else if (previousHeight.current !== null && status === 'ready') {
+      el.scrollTop += el.scrollHeight - previousHeight.current
+      previousHeight.current = null
+    } else if (pinned.current && !query) {
+      el.scrollTop = el.scrollHeight
     }
-    return name.slice(0, 2).toUpperCase()
+  }, [rows, status, query])
+
+  useLayoutEffect(() => {
+    const el = log.current
+    const observer = new ResizeObserver(() => {
+      if (pinned.current && !previousQuery.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  function older() {
+    previousHeight.current = log.current.scrollHeight
+    load(before)
   }
 
   return (
-    <div className="message-feed-scroll">
-      {/* Date badge as seen in modern apps */}
-      {items.length > 0 && <div className="date-separator">Today</div>}
-
-      {items.map((m, idx) => {
-        const isMine = m.sender === currentUser
-        const isSystem = m.messageType === 'JOIN' || m.messageType === 'LEAVE'
-        const isVoiceNote = typeof m.content === 'string' && m.content.startsWith('[VOICE_NOTE:')
-
-        if (isSystem) {
-          return (
-            <div key={idx} className="system-event-badge">
-              <strong>{m.sender}</strong> {m.messageType === 'JOIN' ? 'joined the conversation' : 'left'}
-            </div>
-          )
-        }
-
-        const voiceDuration = isVoiceNote 
-          ? `0:${m.content.replace('[VOICE_NOTE:', '').replace(']', '').padStart(2, '0')}`
-          : '0:29'
-
-        return (
-          <div key={idx} className={`message-row ${isMine ? 'sent' : 'received'}`}>
-            {/* Avatar for received message on the left */}
-            {!isMine && (
-              <div className="sender-avatar-received" title={m.sender}>
-                {getInitials(m.sender)}
-              </div>
-            )}
-
-            <div className="bubble-column">
-              {isVoiceNote ? (
-                <VoiceMessagePlayer duration={voiceDuration} />
-              ) : (
-                <div className="chat-bubble">
-                  {m.content}
-                </div>
-              )}
-
-              {/* Timestamp and delivery status */}
-              <div className="message-timestamp-row">
-                <span>{formatTime(m.timeStamp)}</span>
-                {isMine && <CheckCheck size={14} className="check-icon-read" />}
-              </div>
-            </div>
-
-            {/* Avatar for sent message: Neon Lime badge (like "SM" in screenshot) */}
-            {isMine && (
-              <div className="sender-avatar-lime" title={m.sender}>
-                {getInitials(m.sender)}
-              </div>
-            )}
-          </div>
-        )
-      })}
-
-      {items.length === 0 && (
-        <div className="empty-chat-state">
-          <div className="empty-chat-icon-box">💬</div>
-          <p>No messages here yet. Say hello to start the conversation!</p>
+    <>
+      <input type="search" aria-label="Search loaded messages" placeholder="Search loaded messages"
+        value={query} onChange={event => setQuery(event.target.value)} />
+      <div className="log" ref={log} onScroll={({ currentTarget: el }) => {
+        if (!el.clientHeight) return
+        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+        setAway(!pinned.current)
+      }}>
+        {status === 'failed' && <button onClick={() => load()}>Retry loading messages</button>}
+        {status === 'olderFailed' && <button onClick={older}>Retry older messages</button>}
+        {status === 'ready' && before && <button onClick={older}>Load older messages</button>}
+        {['loading', 'older'].includes(status) && <p role="status">Loading messages…</p>}
+        {status === 'ready' && !visible.length && <p>{query ? 'No matching messages' : 'Send the first message.'}</p>}
+        <div role="log" aria-label="Messages">
+          {visible.map((row, index) => {
+            const time = dayjs(row.timeStamp)
+            const mine = row.sender === current
+            return (
+              <React.Fragment key={row.id}>
+                {(!index || !time.isSame(visible[index - 1].timeStamp, 'day')) &&
+                  <div className="day">{time.format('ddd, D MMM YYYY')}</div>}
+                <article className={mine ? 'mine' : ''}>
+                  <small>{mine ? 'You' : row.sender} · <time dateTime={row.timeStamp}>{time.format('HH:mm')}</time></small>
+                  <div>{row.content}</div>
+                </article>
+              </React.Fragment>
+            )
+          })}
         </div>
+      </div>
+      {away && !query && (
+        <button className="latest" onClick={() => { log.current.scrollTop = log.current.scrollHeight }}>
+          Jump to latest
+        </button>
       )}
-
-      <div ref={bottomRef} />
-    </div>
+    </>
   )
 }

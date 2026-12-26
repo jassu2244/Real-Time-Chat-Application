@@ -14,7 +14,6 @@ import org.springframework.security.web.authentication.WebAuthenticationDetailsS
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import java.util.Collections;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
@@ -28,7 +27,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException, java.io.IOException {
-        Long userId = null;
         String jwtToken = null;
 
         String authHeader = request.getHeader("Authorization");
@@ -54,20 +52,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        userId = jwtService.extractUserId(jwtToken);
-
-        if (userId != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-
-            var userDetails = userRepository.findById(userId).orElseThrow(()-> new RuntimeException("User not found"));
-
-            if (jwtService.isTokenValid(jwtToken, userDetails)){
-
-                UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(userDetails, null, Collections.emptyList());
-
-                authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-
-                SecurityContextHolder.getContext().setAuthentication(authToken);
+        try {
+            Long userId = jwtService.extractUserId(jwtToken);
+            if (userId != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+                var user = userRepository.findById(userId).orElse(null);
+                if (user != null && jwtService.isTokenValid(jwtToken, user)) {
+                    var authentication = new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
+                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                }
             }
+        } catch (io.jsonwebtoken.JwtException | IllegalArgumentException invalidToken) {
+            SecurityContextHolder.clearContext();
         }
         filterChain.doFilter(request, response);
     }

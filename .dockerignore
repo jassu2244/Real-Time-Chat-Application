@@ -6,3 +6,4 @@ target/
 *.pdf
 *.txt
 mvnw*
+src/main/resources/application-local.yml

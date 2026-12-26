@@ -30,18 +30,27 @@ public class AuthenticationService {
 
     public String register(RegisterRequestDTO registerRequestDTO) {
         String username = registerRequestDTO.getUsername() != null ? registerRequestDTO.getUsername().trim() : "";
-        if (username.contains("@")) {
-            throw new InvalidUsernameException("Username cannot contain '@'. Please choose a valid username.");
+        String email = registerRequestDTO.getEmail();
+        String password = registerRequestDTO.getPassword();
+        if (email == null || email.length() > 254 || !email.trim().matches("[^@\\s]+@[^@\\s]+[.][^@\\s]+")) {
+            throw new IllegalArgumentException("Enter a valid email address.");
+        }
+        if (password == null || password.isBlank() || password.length() < 8
+                || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("Use at least 8 characters and at most 72 password bytes.");
+        }
+        if (username.isBlank() || username.length() > 48 || username.contains("/") || username.contains("@")) {
+            throw new InvalidUsernameException("Use 1 to 48 characters without @ or /.");
         }
         if(userRepository.existsByUsername(username)) {
-            throw new RuntimeException("Username is already in use");
+            throw new org.springframework.dao.DuplicateKeyException("Username is already in use");
         }
-        if(userRepository.existsByEmail(registerRequestDTO.getEmail())) {
-            throw new RuntimeException("Email is already in use");
+        if(userRepository.existsByEmail(email.trim())) {
+            throw new org.springframework.dao.DuplicateKeyException("Email is already in use");
         }
         User user = new User();
         user.setUsername(username);
-        user.setEmail(registerRequestDTO.getEmail());
+        user.setEmail(email.trim());
         user.setPassword(passwordEncoder.encode(registerRequestDTO.getPassword()));
         user.setRole(Role.ROLE_USER);
         userRepository.save(user);
@@ -87,13 +96,13 @@ public class AuthenticationService {
         return userDTO;
     }
 
-    public ResponseEntity<String> logout() {
+    public ResponseEntity<String> logout(boolean secureCookie) {
         ResponseCookie responseCookie = ResponseCookie.from("JWT", "")
                 .httpOnly(true)
-                .secure(true)
+                .secure(secureCookie)
                 .path("/")
                 .maxAge(0)
-                .sameSite("Strict")
+                .sameSite("Lax")
                 .build();
 
         return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, responseCookie.toString())

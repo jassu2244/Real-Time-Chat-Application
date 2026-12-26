@@ -41,7 +41,7 @@ A full-stack, real-time messaging application built with **Spring Boot** (Java 2
   - Active user listing and status indicators in the UI.
 
 - **Message History**
-  - Persistent message storage in MySQL/H2 using Spring Data JPA.
+  - Persistent message storage in MySQL using Spring Data JPA.
   - Fetching historical private message logs between specific users.
   - Fetching recent public room chat logs.
 
@@ -53,7 +53,7 @@ A full-stack, real-time messaging application built with **Spring Boot** (Java 2
 - **Framework**: Spring Boot 3.5.6 (Java 21)
 - **Security**: Spring Security, JWT (`io.jsonwebtoken:jjwt-api:0.13.0`)
 - **Real-time Messaging**: Spring WebSocket, STOMP Broker, SockJS
-- **Database / ORM**: Spring Data JPA, Hibernate, MySQL Connector, H2 Database (for testing)
+- **Database / ORM**: Spring Data JPA, Hibernate, MySQL Connector
 - **Utilities**: Lombok, Spring Boot DevTools
 - **Build Tool**: Apache Maven (`mvnw`)
 
@@ -128,11 +128,17 @@ The backend connects to MySQL by default. You can configure credentials directly
 | Parameter | Default Value | Description |
 | :--- | :--- | :--- |
 | `SPRING_DATASOURCE_URL` | `jdbc:mysql://localhost:3306/RealTimeChatApp` | Database JDBC Connection URL |
-| `spring.datasource.username` | `root` | Database Username |
-| `spring.datasource.password` | `1234` | Database Password |
+| `SPRING_DATASOURCE_USERNAME` | `root` | MySQL username |
+| `SPRING_DATASOURCE_PASSWORD` | Local configuration | MySQL password |
 | `server.port` | `8081` | Spring Boot Server Port |
-| `jwt.secretkey` | `zH5kF#nM9$aW2xS4yU7vB3jR8qL6tC1d` | Secret Key used for signing JWT tokens |
+| `JWT_SECRET` | Local configuration | JWT signing key |
 | `jwt.expiration` | `3600000` (1 hour) | JWT token lifespan in milliseconds |
+
+### MySQL integration tests
+
+Run `mvn --batch-mode verify` from the repository root with MySQL running at `127.0.0.1:3306`. The integration suite uses the configured MySQL credentials, overrides the application URL and creates a unique `pulse_test_` database. The account needs creation and removal privileges for test databases. Tests check the connected catalog before cleanup. An interrupted JVM can leave its temporary database behind.
+
+Local development can load `src/main/resources/application-local.yml` from the project root. The JAR excludes this file. Supply environment variables when deploying. CI runs verification against a MySQL 8 service. Docker packaging skips tests because the image build has no test database.
 
 ### Frontend Configuration (`frontend/vite.config.js`)
 
@@ -224,9 +230,11 @@ Base Path: `/api/messages`
 
 | Method | Endpoint | Parameters | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/public` | None | Fetch public chat room message history |
-| `GET` | `/private` | `user1`, `user2` | Fetch private conversation history between two users |
-| `GET` | `/recent` | `limit` (default: 50) | Fetch top N recent public messages |
+| `GET` | `/public` | optional `limit`, `before` | Lounge history |
+| `GET` | `/private` | `user2`, optional `user1`, `limit`, `before` | Signed-in user's thread with a peer |
+| `GET` | `/recent` | `limit` defaults to 50, optional `before` | Recent lounge messages |
+
+Use a limit from 1 through 100 for descending ID order. Pass the oldest returned ID as the exclusive `before` cursor. Public and private requests without a limit retain chronological order. The React client requests 51 rows and displays 50 to detect additional history.
 
 ---
 
@@ -234,22 +242,26 @@ Base Path: `/api/messages`
 
 - **WebSocket Connection Endpoint**: `/ws` (with SockJS fallback support)
 - **App Prefix**: `/app`
-- **Broker Prefixes**: `/topic`, `/queue`, `/user`
+- The simple broker handles `/topic` and `/queue`. Spring resolves `/user` against the signed-in principal.
+
+Sign in before connecting. The first connected tab announces presence and the last disconnect clears it. Send 1–255 UTF-16 units of nonblank text. An optional UUID `clientId` correlates the live echo with a draft. Database IDs identify persisted messages.
+
+Set `APP_ORIGINS` to the comma-separated frontend origins (default `http://localhost:5173`). Use `APP_SECURE_COOKIE=true` with HTTPS and deploy the frontend and backend on the same site for SameSite=Lax cookies.
 
 ### Inbound STOMP Destinations (`@MessageMapping`)
 
 | Destination | Payload | Action |
 | :--- | :--- | :--- |
-| `/app/chat.addUser` | `ChatMessage` | Connects user, sets `isOnline = true`, broadcasts user join to `/topic/public` |
-| `/app/chat.sendMessage` | `ChatMessage` | Saves & broadcasts a public chat message to `/topic/public` |
-| `/app/chat.sendPrivateMessage` | `ChatMessage` | Saves & routes private message directly to receiver and sender user queues |
+| `/app/chat.sendMessage` | `content`, optional `clientId` | Saves and broadcasts to the lounge |
+| `/app/chat.sendPrivateMessage` | `receiver`, `content`, optional `clientId` | Saves and delivers to both participants |
 
 ### Subscribed Outbound Destinations
 
 | Subscription Topic / Queue | Description |
 | :--- | :--- |
 | `/topic/public` | Receives all public group messages & join/leave notifications |
-| `/user/{username}/queue/private` | Receives direct private messages addressed specifically to `{username}` |
+| `/user/queue/private` | Direct messages sent or received by this account |
+| `/user/queue/errors` | Send failures for this session |
 
 ---
 

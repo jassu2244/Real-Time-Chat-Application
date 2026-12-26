@@ -1,6 +1,7 @@
 package com.jasmeet.realtimechatapp.model;
 
 import com.jasmeet.realtimechatapp.miscellaneous.Role;
+
 import jakarta.persistence.*;
 import lombok.Data;
 import org.springframework.security.core.GrantedAuthority;
@@ -30,6 +31,6 @@ public class User implements UserDetails {
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return java.util.List.of(new SimpleGrantedAuthority("ROLE_" + role.name()));
+        return java.util.List.of(new SimpleGrantedAuthority(role.name()));
     }
 }

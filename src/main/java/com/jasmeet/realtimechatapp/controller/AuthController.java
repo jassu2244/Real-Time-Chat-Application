@@ -20,6 +20,9 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class AuthController {
 
+    @org.springframework.beans.factory.annotation.Value("${app.secure-cookie:false}")
+    private boolean secureCookie;
+
     private final AuthenticationService authenticationService;
     private final UserRepository userRepository;
 
@@ -33,7 +36,7 @@ public class AuthController {
 
         ResponseCookie responseCookie = ResponseCookie.from("JWT", loginResponseDTO.getToken())
                 .httpOnly(true)
-                .secure(false)
+                .secure(secureCookie)
                 .sameSite("Lax")
                 .path("/")
                 .maxAge(60 * 60)
@@ -43,11 +46,8 @@ public class AuthController {
                 .body(loginResponseDTO.getUser());
     }
     @PostMapping("/logout")
-    public ResponseEntity<String> logout(Authentication authentication) {
-        if (authentication != null && authentication.getName() != null) {
-            userRepository.updateUserOnlineStatus(authentication.getName(), false);
-        }
-        return authenticationService.logout();
+    public ResponseEntity<String> logout() {
+        return authenticationService.logout(secureCookie);
     }
 
     @GetMapping("/getcurrentuser")

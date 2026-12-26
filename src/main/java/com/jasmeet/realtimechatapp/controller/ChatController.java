@@ -1,90 +1,54 @@
 package com.jasmeet.realtimechatapp.controller;
 
-import com.jasmeet.realtimechatapp.miscellaneous.MessageType;
 import com.jasmeet.realtimechatapp.model.ChatMessage;
-import com.jasmeet.realtimechatapp.repository.ChatMessageRepository;
-import com.jasmeet.realtimechatapp.service.UserService;
+import com.jasmeet.realtimechatapp.service.MessageService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
-import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.handler.annotation.SendTo;
-import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.stereotype.Controller;
 
-import java.time.LocalDateTime;
+import java.security.Principal;
+import java.util.Map;
 
 @Controller
 @RequiredArgsConstructor
 public class ChatController {
+    private final MessageService messages;
+    private final SimpMessagingTemplate broker;
 
-    private final UserService userService;
-    private final ChatMessageRepository chatMessageRepository;
-    private final SimpMessagingTemplate messagingTemplate;
+    public record Draft(String content, String receiver, java.util.UUID clientId) {}
 
-    @MessageMapping("/chat.addUser")
-    @SendTo("/topic/public")
-    public ChatMessage addUser(@Payload ChatMessage chatMessage, SimpMessageHeaderAccessor simpMessageHeaderAccessor){
-        if(userService.userExists(chatMessage.getSender())) {
-
-            simpMessageHeaderAccessor.getSessionAttributes().put("username", chatMessage.getSender());
-            userService.setUserOnlineStatus(chatMessage.getSender(), true);
-
-            System.out.println("User Added Successfully" + chatMessage.getSender()
-                    + "with session Id" + simpMessageHeaderAccessor.getSessionId());
-
-            chatMessage.setTimeStamp(LocalDateTime.now());
-            if(chatMessage.getContent() == null) {
-                chatMessage.setContent("");
-            }
-            return chatMessageRepository.save(chatMessage);
-        }
-        return null;
+    private ChatMessage persist(Draft draft, Principal user, String receiver) {
+        ChatMessage saved = messages.save(user.getName(), receiver, draft.content());
+        if (draft.clientId() != null) saved.setClientId(draft.clientId().toString());
+        return saved;
     }
+
     @MessageMapping("/chat.sendMessage")
     @SendTo("/topic/public")
-    public ChatMessage sendMessage(@Payload ChatMessage chatMessage){
-        if(userService.userExists(chatMessage.getSender())) {
-            if(chatMessage.getContent() == null) {
-                chatMessage.setContent("");
-            }
-            if(chatMessage.getTimeStamp() == null) {
-                chatMessage.setTimeStamp(LocalDateTime.now());
-            }
-            return chatMessageRepository.save(chatMessage);
-        }
-        return null;
+    public ChatMessage sendMessage(Draft draft, Principal user) {
+        return persist(draft, user, null);
     }
+
     @MessageMapping("/chat.sendPrivateMessage")
-    public void sendPrivateMessage(@Payload ChatMessage chatMessage,  SimpMessageHeaderAccessor messageHeader){
-        if(userService.userExists(chatMessage.getSender()) && userService.userExists(chatMessage.getReceiver())) {
-            if(chatMessage.getContent() == null) {
-                chatMessage.setContent("");
-            }
-            if(chatMessage.getTimeStamp() == null) {
-                chatMessage.setTimeStamp(LocalDateTime.now());
-            }
-            chatMessage.setMessageType(MessageType.PRIVATE_MESSAGE);
-            ChatMessage savedMessage = chatMessageRepository.save(chatMessage);
-            System.out.println("Message Saved Successfully" + chatMessage.getId());
-
-            try {
-                String receiverDestination = "/user/" + chatMessage.getReceiver() + "/queue/private";
-                System.out.println("Sending Message To Receiver" + receiverDestination);
-                messagingTemplate.convertAndSend(receiverDestination, savedMessage);
-
-                String senderDestination = "/user/" + chatMessage.getSender() + "/queue/private";
-                System.out.println("Sending Message To Sender" + senderDestination);
-                messagingTemplate.convertAndSend(senderDestination, savedMessage);
-            }
-            catch (Exception e) {
-                System.out.println("Error Sending Message To Receiver" + e.getMessage());
-                e.printStackTrace();
-            }
+    public void sendPrivateMessage(Draft draft, Principal user) {
+        if (draft.receiver() == null || draft.receiver().isBlank()) {
+            throw new IllegalArgumentException("Choose a contact.");
         }
-        else {
-            System.out.println("Error: sender" + chatMessage.getSender() +
-                    "or receiver" + chatMessage.getReceiver() + "does not exist");
+        ChatMessage saved = persist(draft, user, draft.receiver());
+        broker.convertAndSendToUser(saved.getSender(), "/queue/private", saved);
+        if (!saved.getSender().equals(saved.getReceiver())) {
+            broker.convertAndSendToUser(saved.getReceiver(), "/queue/private", saved);
         }
+    }
+
+    @MessageExceptionHandler
+    @SendToUser(value = "/queue/errors", broadcast = false)
+    public Map<String, String> failed(Exception error) {
+        return Map.of("message", error instanceof IllegalArgumentException
+                ? error.getMessage() : "Could not confirm delivery. Check history before retrying.");
     }
 }
